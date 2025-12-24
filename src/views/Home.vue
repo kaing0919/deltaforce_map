@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref, onMounted, Ref} from 'vue'
+import {ref, onMounted, onBeforeUnmount, Ref} from 'vue'
 import {SettingStore} from '@/store/settingStore'
 import {storeToRefs} from 'pinia'
 import {useRem} from '@/hooks/useRem.ts';
@@ -32,6 +32,7 @@ const cheatTeam: Ref<Player[]> = ref([]);
 const itemHandlerInstance = new ItemHandler();
 const boxHandlerInstance = new BoxHandler();
 const playerHandlerInstance = new PlayerHandler();
+let apiPoller: number | null = null;
 
 
 const itemHandler = (data: any) => {
@@ -160,13 +161,15 @@ const playerHandler = (data: any) => {
 
 const address = ref(getUrlParam('address'))
 const type = ref(getUrlParam('type') ?? 'un');
+const apiPath = ref(getUrlParam('apiPath') ?? '/api/game-data');
+const apiInterval = Number(getUrlParam('apiInterval') ?? 1500);
 useDark()
 const currentMap = ref('daba')
 const settingVisible = ref(false);
 
 
 
-let socket: WebSocket;
+let socket: WebSocket | null = null;
 if (address?.value) {
   if (type.value === 'un') {
     socket = new WebSocket('ws://' + address.value);
@@ -276,18 +279,39 @@ if (address?.value) {
         return;
       }
     };
+  } else if (type.value === 'steam' || type.value === 'api') {
+    const buildApiBase = (addr: string) => addr.startsWith('http') ? addr : `http://${addr}`;
+    const base = buildApiBase(address.value);
+
+    const fetchApiData = async () => {
+      try {
+        const { data } = await axios.get(`${base}${apiPath.value}`);
+        itemHandler(data);
+        boxHandler(data);
+        playerHandler(data);
+        currentMap.value = data?.map?.name ?? '';
+        loading.value = !data?.map?.name;
+      } catch (error) {
+        console.error('api data error:', error);
+      }
+    };
+
+    fetchApiData();
+    apiPoller = window.setInterval(fetchApiData, Math.max(apiInterval, 500));
   }
 
 
 
-  socket.onclose = () => {
-    ElNotification({
-      title: '提示',
-      message: '挂狗不让看了，换个房间吧.',
-      type: 'error',
-    });
-    console.log("已断开挂狗地图");
-  };
+  if (socket) {
+    socket.onclose = () => {
+      ElNotification({
+        title: '提示',
+        message: '挂狗不让看了，换个房间吧.',
+        type: 'error',
+      });
+      console.log("已断开挂狗地图");
+    };
+  }
 } else {
   ElNotification({
     title: 'Man!',
@@ -298,6 +322,12 @@ if (address?.value) {
   loading.value = false;
 }
 
+onBeforeUnmount(() => {
+  if (apiPoller) {
+    clearInterval(apiPoller);
+  }
+  socket?.close();
+});
 
 </script>
 
